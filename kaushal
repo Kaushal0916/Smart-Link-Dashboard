@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Smart Link Dashboard</title>
+
+  <!-- Tailwind CDN (small, okay for static demo) -->
+  <link href="https://cdn.jsdelivr.net/npm/tailwindcss@3.3.2/dist/tailwind.min.css" rel="stylesheet">
+
+  <!-- XLSX for reading excel files (link opener) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" defer></script>
+
+  <style>
+    :root { --bg: #0f172a; --muted: #94a3b8; }
+    body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial; background: #f8fafc; }
+    .sidebar { min-width: 230px; max-width: 280px; background: #0b1220; color: white; }
+    .active { background: rgba(255,255,255,0.06); }
+    .card { background: white; border-radius: 12px; box-shadow: 0 6px 18px rgba(8,15,25,0.06); }
+    .small-muted { color: var(--muted); font-size: 0.85rem; }
+    /* responsive tweaks */
+    @media (max-width: 860px) {
+      .sidebar { display: none; }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex">
+
+  <!-- SIDEBAR -->
+  <aside class="sidebar p-6 hidden md:flex flex-col gap-4">
+    <div>
+      <h1 class="text-2xl font-semibold">Smart Link</h1>
+      <p class="small-muted mt-1">Multi-tool Dashboard</p>
+    </div>
+
+    <nav class="mt-6 flex flex-col gap-2">
+      <button id="btnLinks" class="text-left py-2 px-3 rounded active">URL Link Opener</button>
+      <button id="btnImages" class="text-left py-2 px-3 rounded hover:bg-white/5">Image Analyzer</button>
+      <a href="#" id="btnHelp" class="text-left py-2 px-3 rounded hover:bg-white/5 small-muted">Help / Readme</a>
+    </nav>
+
+    <div class="mt-auto small-muted text-xs">
+      <div>Built for: Kaushal0916</div>
+      <div class="mt-2">Deploy: GitHub Pages (Actions)</div>
+    </div>
+  </aside>
+
+  <!-- MAIN -->
+  <main class="flex-1 p-6">
+    <div class="max-w-6xl mx-auto">
+
+      <!-- header -->
+      <header class="flex items-center justify-between mb-6">
+        <div>
+          <h2 class="text-2xl font-bold" id="pageTitle">URL Link Opener</h2>
+          <p class="small-muted mt-1" id="pageSub">Open links from Excel / CSV and check status</p>
+        </div>
+
+        <div class="flex items-center gap-3">
+          <button id="mobileMenuToggle" class="md:hidden p-2 rounded bg-slate-100">Menu</button>
+          <a href="#" target="_blank" class="text-sm small-muted">Documentation</a>
+        </div>
+      </header>
+
+      <!-- content card -->
+      <section id="mainCard" class="card p-6">
+        <!-- content injected by JS -->
+        <div id="toolContent">
+          <!-- default content will be rendered by script -->
+        </div>
+      </section>
+
+      <footer class="mt-6 small-muted text-sm">
+        Tip: Index file must be named <code>index.html</code> and present at repo root for GitHub Pages.
+      </footer>
+    </div>
+  </main>
+
+  <!-- Mobile floating menu -->
+  <div id="mobileMenu" class="fixed bottom-6 right-6 md:hidden">
+    <div class="bg-white/95 p-3 rounded-xl shadow-lg flex gap-2">
+      <button id="mLinks" class="px-3 py-2 rounded bg-blue-600 text-white text-sm">Links</button>
+      <button id="mImages" class="px-3 py-2 rounded bg-slate-100 text-sm">Images</button>
+    </div>
+  </div>
+
+<script>
+/* -------------------------
+   Utilities & Initial Render
+   ------------------------- */
+
+function setActiveTitle(title, subtitle){
+  document.getElementById('pageTitle').innerText = title;
+  document.getElementById('pageSub').innerText = subtitle;
+}
+
+/* ---------- RENDER: Link Opener ---------- */
+function renderLinkOpener(){
+  setActiveTitle('URL Link Opener', 'Upload .xlsx/.xls/.csv — open links in new tabs and see status');
+
+  const html = `
+    <div>
+      <div class="flex items-center gap-4">
+        <input id="excelFile" type="file" accept=".xlsx,.xls,.csv" class="p-2 border rounded" />
+        <button id="openAllBtn" class="ml-auto px-4 py-2 rounded bg-blue-600 text-white">Open All Links</button>
+      </div>
+
+      <div class="mt-6 overflow-x-auto">
+        <table class="w-full text-sm">
+          <thead class="bg-slate-50">
+            <tr>
+              <th class="text-left p-2 border-b">#</th>
+              <th class="text-left p-2 border-b">URL</th>
+              <th class="text-left p-2 border-b">Status</th>
+            </tr>
+          </thead>
+          <tbody id="linkTable"></tbody>
+        </table>
+      </div>
+    </div>
+  `;
+
+  document.getElementById('toolContent').innerHTML = html;
+  document.getElementById('excelFile').addEventListener('change', handleExcelFile);
+  document.getElementById('openAllBtn').addEventListener('click', openAllLinksFromTable);
+}
+
+function handleExcelFile(e){
+  const file = e.target.files[0];
+  if(!file) return;
+  const reader = new FileReader();
+  reader.onload = function(evt){
+    try{
+      const data = new Uint8Array(evt.target.result);
+      const workbook = XLSX.read(data, { type: 'array' });
+      const sheet = workbook.Sheets[workbook.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+
+      const tbody = document.getElementById('linkTable');
+      tbody.innerHTML = '';
+      rows.forEach((r, idx) => {
+        // try common column names: URL, Link, Address
+        const url = (r.URL || r.Link || r.LinkURL || r.Address || r['Website'] || Object.values(r)[0] || '').toString().trim();
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+          <td class="p-2 border-b align-top">${idx+1}</td>
+          <td class="p-2 border-b align-top break-words"><a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(url)}</a></td>
+          <td class="p-2 border-b align-top" data-status>Pending</td>
+        `;
+        tbody.appendChild(tr);
+      });
+    } catch(err){
+      alert('Error reading file: ' + err.message);
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function openAllLinksFromTable(){
+  const rows = Array.from(document.querySelectorAll('#linkTable tr'));
+  if(rows.length === 0){ alert('No links loaded. Upload an Excel/CSV file first.'); return; }
+
+  rows.forEach(r => {
+    const urlCell = r.children[1].innerText.trim();
+    const statusCell = r.querySelector('[data-status]');
+    if(!urlCell){
+      statusCell.innerHTML = `<span class="text-yellow-600">No URL</span>`;
+      return;
+    }
+    try{
+      const win = window.open(urlCell, '_blank');
+      if(win){
+        statusCell.innerHTML = `<span class="text-green-600">Opened</span>`;
+      } else {
+        statusCell.innerHTML = `<span class="text-red-600">Blocked (popup)</span>`;
+      }
+    } catch(e){
+      statusCell.innerHTML = `<span class="text-red-600">Error</span>`;
+    }
+  });
+}
+
+/* ---------- RENDER: Image Analyzer ---------- */
+function renderImageAnalyzer(){
+  setActiveTitle('Image Analyzer', 'Upload images — categorise into Low Quality, Black BG, Watermark, Normal');
+
+  const html = `
+    <div>
+      <div class="flex items-center gap-4">
+        <input id="imgInput" type="file" accept="image/*" multiple class="p-2 border rounded" />
+        <div class="ml-auto small-muted">Tip: Upload multiple images for batch check</div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6">
+        <div class="card p-4">
+          <h3 class="font-semibold mb-2">Low Quality</h3>
+          <div id="lowQuality" class="grid grid-cols-3 gap-2"></div>
+        </div>
+
+        <div class="card p-4">
+          <h3 class="font-semibold mb-2">Black Background</h3>
+          <div id="blackBg" class="grid grid-cols-3 gap-2"></div>
+        </div>
+
+        <div class="card p-4">
+          <h3 class="font-semibold mb-2">Watermark (placeholder)</h3>
+          <div id="watermark" class="grid grid-cols-3 gap-2"></div>
+        </div>
+
+        <div class="card p-4">
+          <h3 class="font-semibold mb-2">Normal Images</h3>
+          <div id="normalImg" class="grid grid-cols-3 gap-2"></div>
+        </div>
+      </div>
+    </div>
+  `;
+  document.getElementById('toolContent').innerHTML = html;
+  document.getElementById('imgInput').addEventListener('change', processImages);
+}
+
+function processImages(e){
+  const files = Array.from(e.target.files || []);
+  if(files.length === 0) return;
+
+  // clear containers
+  ['lowQuality','blackBg','watermark','normalImg'].forEach(id => {
+    const el = document.getElementById(id);
+    if(el) el.innerHTML = '';
+  });
+
+  files.forEach(file => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.src = url;
+    img.onload = () => {
+      const lowQuality = (img.width < 600 || img.height < 600);
+      const blackBG = detectBlackBackground(img);
+      const hasWatermark = false; // placeholder: advanced watermark detection not included here
+
+      let target = 'normalImg';
+      if(lowQuality) target = 'lowQuality';
+      else if(blackBG) target = 'blackBg';
+      else if(hasWatermark) target = 'watermark';
+
+      const container = document.getElementById(target);
+      const wrapper = document.createElement('div');
+      wrapper.innerHTML = `<img src="${url}" class="w-full h-24 object-cover rounded" alt="img">`;
+      container.appendChild(wrapper);
+    };
+    img.onerror = () => {
+      console.warn('image load error', file.name);
+    };
+  });
+}
+
+/* ---------- Simple black background detector ---------- */
+function detectBlackBackground(img){
+  try{
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = img.width;
+    canvas.height = img.height;
+    ctx.drawImage(img, 0, 0, img.width, img.height);
+
+    // sample corners and center region
+    const sampleBoxes = [
+      ctx.getImageData(0,0,10,10).data,
+      ctx.getImageData(img.width-11,0,10,10).data,
+      ctx.getImageData(0,img.height-11,10,10).data,
+      ctx.getImageData(img.width-11,img.height-11,10,10).data,
+      ctx.getImageData(Math.round(img.width/2)-5, Math.round(img.height/2)-5, 10,10).data
+    ];
+    let blackCount = 0, total = 0;
+    sampleBoxes.forEach(arr => {
+      for(let i=0;i<arr.length;i+=4){
+        const r = arr[i], g = arr[i+1], b = arr[i+2];
+        total++;
+        if(r < 40 && g < 40 && b < 40) blackCount++;
+      }
+    });
+    return (blackCount / total) > 0.6;
+  } catch(e){
+    return false;
+  }
+}
+
+/* ---------- Small helpers ---------- */
+function escapeHtml(text){
+  if(!text) return '';
+  return text.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+}
+
+/* ---------- Menu wiring ---------- */
+document.getElementById('btnLinks').addEventListener('click', renderLinkOpener);
+document.getElementById('btnImages').addEventListener('click', renderImageAnalyzer);
+document.getElementById('mLinks').addEventListener('click', renderLinkOpener);
+document.getElementById('mImages').addEventListener('click', renderImageAnalyzer);
+document.getElementById('mobileMenuToggle').addEventListener('click', () => {
+  const side = document.querySelector('.sidebar');
+  if(side) side.style.display = side.style.display === 'flex' ? 'none' : 'flex';
+});
+
+/* initial render */
+renderLinkOpener();
+
+</script>
+</body>
+</html>
